@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: eventhub
+    runtime: docker
+    plan: free
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: APP_DEBUG
+        value: "0"
+      - key: APP_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      # SMTP réel obligatoire : sans lui, aucun email de confirmation n'est envoyé
+      # et les nouveaux comptes ne peuvent pas se connecter.
+      - key: MAILER_DSN
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: CLIENT_PASSWORD
+        sync: false

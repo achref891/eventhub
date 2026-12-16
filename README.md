@@ -13,14 +13,14 @@ Membre 2 – Dhia Barsaoui compléter	Catalogue : CRUD admin, pages client, rech
 Membre 3 – Ahmed Dali compléter	Réservations, codes promo, paiement simulé, « Mes réservations »	TicketType, Reservation, Payment, PromoCode
 Membre 4 – Achref Saidani compléter	Templates, page d'accueil, intervenants et avis, responsive, déploiement	Speaker, Review
 Technologies
-PHP 8.1+ et Symfony 6.4 (LTS), Doctrine ORM, Twig
+PHP 8.3+ et Symfony 6.4 (LTS), Doctrine ORM, Twig
 MySQL 8 / MariaDB
 Bootstrap 5 (client) et template admin (à confirmer)
 Chart.js pour les statistiques
 Bundles : symfonycasts/verify-email-bundle, symfonycasts/reset-password-bundle, symfony/rate-limiter, doctrine/doctrine-fixtures-bundle, fakerphp/faker, knplabs/knp-paginator-bundle, vich/uploader-bundle (selon l'avancement)
 Git / GitHub
 Prérequis
-PHP 8.1 ou plus, avec les extensions intl, pdo_mysql, mbstring, openssl, curl, fileinfo, gd, zip
+PHP 8.3 ou plus (VichUploader 3 l'exige), avec les extensions intl, pdo_mysql, mbstring, openssl, curl, fileinfo, gd, zip
 Composer
 Symfony CLI
 MySQL ou MariaDB (Laragon ou XAMPP en local)
@@ -108,6 +108,43 @@ templates/            vues Twig
 migrations/           migrations de la base de données
 Déploiement
 
-À compléter par le Membre 4 : hébergeur, variables d'environnement (APP_ENV=prod, APP_DEBUG=0, APP_SECRET, DATABASE_URL, MAILER_DSN), commandes de mise en ligne, URL de production.
+- **URL de production** : https://eventhub-nnco.onrender.com
+- **Hébergeur** : Render (Docker) + base MySQL managée
 
-Points de sécurité à respecter en production : HTTPS, expose_php = Off, display_errors = Off, secrets hors du dépôt.
+Le projet inclut une configuration Docker prête pour la production ([Dockerfile](Dockerfile), [docker/apache.conf](docker/apache.conf), [docker/entrypoint.sh](docker/entrypoint.sh) et [render.yaml](render.yaml)) compatible avec **Render** ou **Railway**.
+
+### Variables d'environnement de production
+- `APP_ENV=prod`
+- `APP_DEBUG=0`
+- `APP_SECRET=<clé-aléatoire-32-caractères>`
+- `DATABASE_URL=<url-mysql-ou-mariadb-production>`
+- `MAILER_DSN=<dsn-smtp-production>` (obligatoire : sans SMTP réel, aucun email de confirmation n'est envoyé et les nouveaux comptes ne peuvent pas se connecter)
+- `ADMIN_PASSWORD=<mot-de-passe-fort-10-caractères-minimum>` (création du compte `admin@eventhub.com` par `app:seed-demo` ; remplace aussi l'ancien mot de passe par défaut)
+- `CLIENT_PASSWORD=<mot-de-passe>` (facultatif : sinon le compte client de démonstration reçoit un mot de passe aléatoire)
+
+### Commandes de mise en ligne
+```bash
+composer install --no-dev --optimize-autoloader
+php bin/console importmap:install --env=prod
+php bin/console asset-map:compile --env=prod
+php bin/console doctrine:migrations:migrate --no-interaction --env=prod
+php bin/console cache:clear --env=prod
+```
+
+### Points de sécurité appliqués en production
+- DocumentRoot Apache pointant uniquement sur `/public`
+- Exécution de scripts PHP/shell bloquée dans `/public/uploads` (`docker/apache.conf`)
+- `expose_php = Off` et `display_errors = Off`
+- Cookies de session `HttpOnly`, `SameSite=Lax`, `Secure` automatique en HTTPS, expiration après 30 minutes d'inactivité (`gc_maxlifetime: 1800`)
+- En-têtes HTTP de sécurité (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security` en HTTPS)
+- Hébergement gratuit : le disque de Render est éphémère, les images envoyées depuis l'administration disparaissent à chaque redéploiement (les images de démonstration sont restaurées par `docker/entrypoint.sh`)
+- Aucun mot de passe de compte n'est écrit dans le code : `ADMIN_PASSWORD` et `CLIENT_PASSWORD` sont lus dans l'environnement
+
+## Scénarios de démo de sécurité
+
+1. **XSS** : Injecter `<script>alert(1)</script>` dans un avis client (`/catalogue/{id}`), un nom d'intervenant ou le formulaire `/contact` → affiché en texte brut inoffensif grâce à l'auto-échappement Twig (aucun `|raw`) et bloqué par la CSP.
+2. **Injection SQL** : Saisir `' OR 1=1 --` dans la barre de recherche du catalogue (`/catalogue`) ou la recherche clients (`/admin/clients`) → aucun contournement grâce aux requêtes paramétrées Doctrine (`setParameter()`).
+3. **CSRF** : Soumettre un `POST` vers `/admin/speakers/{id}/delete` ou `/admin/reviews/{id}/delete` sans `_token` valide → action refusée avec message d'erreur.
+4. **Autorisation (RBAC)** : Accéder à `/admin`, `/admin/speakers` ou `/admin/reviews` avec le compte `client@eventhub.com` → erreur **403 Accès refusé** (page personnalisée).
+5. **Upload sécurisé** : Tenter d'uploader un fichier `.php` ou une image > 2 Mo dans `/admin/speakers/new` → refusé par la contrainte `Assert\Image` + renommage aléatoire (`SmartUniqueNamer`).
+6. **Contrainte métier** : Tenter de poster un deuxième avis sur un même événement avec le même compte → bloqué côté interface et validé côté entité (`UNIQ_REVIEW_USER_EVENT`).
